@@ -1,0 +1,526 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Attention X-Ray</title>
+<meta name="claude:search" content="An interactive web app that looks inside transformer language models running in the browser. You type a sentence and see an attention-style heatmap, a step-by-step attention calculation, contextual embedding comparisons, named-entity highlighting, sentiment scores and a quantisation speed test. Bold vermilion, black and white report-style design.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Sofia+Sans+Condensed:wght@600;800&family=Instrument+Sans:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#120d0b);--ink:light-dark(#111,#f4ece8);--mute:light-dark(#5b5552,#b3a7a1);--acc:light-dark(#ff4a1c,#ff6a40);--line:light-dark(#e6e1de,#34261f);--panel:light-dark(#f7f4f2,#1c1410)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Instrument Sans",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Sofia Sans Condensed",sans-serif;font-weight:800;line-height:1.05;margin:0 0 .4em}
+h2{font-size:clamp(30px,4.5vw,44px)}h3{font-size:22px;font-weight:600}
+.wrap{max-width:1240px;margin:0 auto;padding:0 20px}
+section{padding:56px 0;border-top:1px solid var(--line)}
+p{max-width:68ch}.mute{color:var(--mute)}.small{font-size:14px}
+button,select,input,textarea{font:inherit;font-size:16px;color:inherit}
+button{min-height:44px;padding:0 18px;border:2px solid var(--ink);background:transparent;cursor:pointer;font-weight:600}
+button.go{background:var(--acc);border-color:var(--acc);color:#fff}
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+button:disabled{opacity:.5;cursor:wait}
+input[type=text],textarea{width:100%;padding:10px 12px;border:2px solid var(--line);background:var(--bg)}
+pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}[hidden]{display:none!important}
+table{border-collapse:collapse;width:100%}td,th{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{border-bottom:1px solid var(--line)}
+header .wrap{display:flex;justify-content:space-between;align-items:center;min-height:56px;gap:12px;flex-wrap:wrap}
+header b{font-family:"Sofia Sans Condensed";font-size:22px}
+nav{display:flex;gap:16px;flex-wrap:wrap;font-size:15px}nav a{color:inherit}
+.hero{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:36px;padding:40px 0 48px;align-items:start}
+.hero h1{font-size:clamp(44px,7vw,76px)}
+.hero h1 span{color:var(--acc)}
+.presets{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+.presets button{min-height:36px;padding:0 12px;border-width:1px;font-size:14px;font-weight:400}
+.runrow{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:12px}
+.bar{height:8px;background:var(--line);margin-top:12px}.bar i{display:block;height:100%;width:0;background:var(--acc);transition:width .2s}
+#status{min-height:1.5em;margin-top:8px}
+.mapbox{background:var(--panel);padding:16px;min-height:360px}
+#heat{width:100%;display:block;cursor:pointer}
+.empty{display:grid;place-items:center;min-height:330px;text-align:center;color:var(--mute)}
+@media(max-width:860px){.hero{grid-template-columns:1fr}}
+</style>
+<header><div class="wrap"><b>Attention X-Ray</b><nav><a href="#attention">Attention</a><a href="#by-hand">By hand</a><a href="#context">Context</a><a href="#entities">Entities</a><a href="#speed">Speed</a><a href="#course">Course map</a></nav></div></header>
+
+<div class="wrap hero">
+  <div>
+    <h1>See what a <span>transformer</span> sees.</h1>
+    <p>Type a sentence. Three real transformer models run right here in your browser, with no server. One builds a self-attention map, one picks out names and places, and one reads the tone.</p>
+    <label for="txt" class="small mute">Your sentence</label>
+    <textarea id="txt" rows="3">He sat on the bank of the river and watched the boats.</textarea>
+    <div class="presets" id="presets"></div>
+    <div class="runrow"><button class="go" id="run">Run the models</button><span class="small mute">First run downloads about 290 MB of models, then they are cached.</span></div>
+    <div class="bar"><i id="prog"></i></div>
+    <div id="status" class="small mute">Models not loaded yet.</div>
+  </div>
+  <div class="mapbox" id="attention">
+    <div id="heatEmpty" class="empty"><div><h3>Attention map</h3>Press “Run the models” to draw it.<br>Each row shows where one token looks.</div></div>
+    <canvas id="heat" hidden aria-label="Attention heatmap"></canvas>
+  </div>
+</div>
+
+<style>
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:36px}
+@media(max-width:860px){.two{grid-template-columns:1fr}}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
+.chips button{min-height:36px;padding:0 10px;border-width:1px;font-size:15px;font-weight:400}
+.chips button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.rows{display:grid;gap:6px}
+.row{display:grid;grid-template-columns:8em minmax(0,1fr) 4em;gap:10px;align-items:center;font-size:15px}
+.row .t{text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .b{height:22px;background:var(--line)}.row .b i{display:block;height:100%;background:var(--acc)}
+.row .v{font-variant-numeric:tabular-nums}
+.opts{display:flex;gap:18px;flex-wrap:wrap;font-size:15px}.opts label{display:flex;gap:8px;align-items:center;min-height:44px}
+.opts input{width:20px;height:20px;accent-color:var(--acc)}
+.note{border-left:4px solid var(--acc);padding:4px 0 4px 14px;font-size:15px}
+</style>
+<section><div class="wrap two">
+  <div>
+    <h2>Pick a token. See where it looks.</h2>
+    <p>Self-attention lets every token score every other token, then blend their information using those scores. The bigger the bar, the more that token draws from the other one.</p>
+    <div class="opts">
+      <label><input type="checkbox" id="hideSelf" checked>Ignore a token’s link to itself</label>
+      <label><input type="checkbox" id="hideSpecial" checked>Hide [CLS] and [SEP]</label>
+    </div>
+    <div class="note">This uses the course formula, <b>softmax(QKᵀ / scale)</b>. In the browser, BERT’s internal attention heads are not exposed. So Q and K here are BERT-base’s final contextual vectors (768 numbers per token), mean-centred and scaled to length 1. With vectors that short, dividing by √768 would make every weight almost equal, so the page divides by a temperature of 0.1 instead. The map shows which tokens BERT now treats as related. It is not the weight of any single head. The worked example below uses the standard √d.</div>
+  </div>
+  <div>
+    <div class="chips" id="chips"><span class="mute small">Tokens appear here after a run.</span></div>
+    <div class="rows" id="rows"></div>
+  </div>
+</div></section>
+
+<style>
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:20px;margin-top:20px}
+.step{background:var(--panel);padding:18px}
+.step b.n{display:inline-grid;place-items:center;width:30px;height:30px;background:var(--acc);color:#fff;font-family:"Sofia Sans Condensed";margin-right:8px}
+.mx{font-variant-numeric:tabular-nums;font-size:15px;margin:8px 0}.mx td,.mx th{padding:4px 8px}
+.work{font-size:14px;color:var(--mute);margin:6px 0 0}
+</style>
+<section id="by-hand"><div class="wrap">
+  <h2>Attention, worked by hand</h2>
+  <p>Here is the same calculation as the course lab, using three tokens and 2-number vectors so every step fits on screen. The page computes these numbers with the same code it uses for the map above.</p>
+  <div class="steps" id="steps"></div>
+</div></section>
+
+<style>
+.ctx{display:grid;gap:10px;margin:16px 0}
+.ctx label{display:grid;gap:4px;font-size:14px}
+.sims{display:grid;gap:10px;margin-top:16px}
+.sim{display:grid;grid-template-columns:minmax(0,1fr) 5em;gap:12px;align-items:center}
+.sim .b{height:26px;background:var(--line)}.sim .b i{display:block;height:100%;background:var(--acc)}
+.big{font-family:"Sofia Sans Condensed";font-size:28px;font-weight:800}
+</style>
+<section id="context"><div class="wrap two">
+  <div>
+    <h2>Same word, different meaning</h2>
+    <p>Word2Vec gives a word one fixed vector, so “bank” by a river and “bank” with money score a similarity of 1.00. A transformer builds each word’s vector from its context, so the two meanings move apart. This is the move from static to contextual embeddings that the course starts with.</p>
+    <div class="ctx">
+      <label>Word to compare<input type="text" id="cw" value="bank"></label>
+      <label>Sentence A<input type="text" id="ca" value="We had a picnic on the grassy bank of the river."></label>
+      <label>Sentence B<input type="text" id="cb" value="She went to the bank to deposit her salary."></label>
+      <label>Sentence C<input type="text" id="cc" value="The bank approved his loan this morning."></label>
+    </div>
+    <button id="ctxRun">Compare the vectors</button>
+  </div>
+  <div>
+    <h3>Cosine similarity of the word’s vector</h3>
+    <div class="sims" id="sims"><span class="mute small">Results appear here. Higher means BERT treats the two uses as more alike.</span></div>
+  </div>
+</div></section>
+
+<style>
+.ner{font-size:20px;line-height:2.3;background:var(--panel);padding:18px 20px}
+mark{background:transparent;color:inherit;border-bottom:4px solid;padding:0 2px;position:relative}
+mark small{font-size:11px;font-weight:600;position:relative;top:-10px;margin-left:3px}
+mark.PER{border-color:#ff4a1c}mark.PER small{color:#ff4a1c}
+mark.ORG{border-color:#1240e0}mark.ORG small{color:light-dark(#1240e0,#7d9bff)}
+mark.LOC{border-color:#0b8a6a}mark.LOC small{color:light-dark(#0b8a6a,#3fd1a8)}
+mark.MISC{border-color:#8a6d00}mark.MISC small{color:light-dark(#8a6d00,#e0c040)}
+.sent{display:grid;gap:10px;margin-top:10px}
+</style>
+<section id="entities"><div class="wrap two">
+  <div>
+    <h2>Named entities</h2>
+    <p>This is a BERT model fine-tuned for NER on CoNLL-2003. It gives each word-piece a label: person, organisation, location or miscellaneous. The page joins the pieces back into whole entities. It is the same task as the course’s disease-name lab, but on general text.</p>
+    <div class="ner" id="ner"><span class="mute small">Run the models to tag your sentence. Try the “Singapore” preset.</span></div>
+  </div>
+  <div>
+    <h2>Sentiment</h2>
+    <p>This is DistilBERT fine-tuned on SST-2 movie reviews, a text-classification model like the abstract classifier in the course. Its classification head turns the sentence vector into two probabilities.</p>
+    <div class="sent" id="sent"><span class="mute small">Run the models to score the tone.</span></div>
+  </div>
+</div></section>
+
+<style>
+.res{display:grid;gap:14px;margin-top:16px}
+.res .row{grid-template-columns:9em minmax(0,1fr) 7em}
+</style>
+<section id="speed"><div class="wrap">
+  <h2>Making models fast enough to deploy</h2>
+  <p>The course uses TensorRT to shrink and speed up models before serving them on Triton. This page does the same kind of thing for the browser. Every model is an ONNX export with 8-bit quantised weights. The speed test runs the sentiment model at full 32-bit precision too, so you can compare.</p>
+  <div class="scroll"><table id="mtab"><thead><tr><th>Model</th><th>Task</th><th>Precision</th><th>Download</th><th>Load</th><th>Last run</th></tr></thead><tbody><tr><td colspan="6" class="mute">Nothing loaded yet.</td></tr></tbody></table></div>
+  <div class="runrow"><button id="bench">Run speed test (int8 vs fp32)</button><span class="small mute">Downloads about 270 MB more for the fp32 copy.</span></div>
+  <div class="res" id="benchOut"></div>
+</div></section>
+
+<style>
+.map{display:grid;gap:0}
+.map>div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:24px;padding:16px 0;border-bottom:1px solid var(--line)}
+.map b{font-family:"Sofia Sans Condensed";font-size:20px}
+footer{background:var(--ink);color:var(--bg);padding:28px 0;font-size:15px}
+footer a{color:inherit}
+@media(max-width:600px){.map>div{grid-template-columns:1fr;gap:4px}}
+</style>
+<section id="course"><div class="wrap">
+  <h2>Course map</h2>
+  <p>Each part of this page links to a module of NVIDIA DLI’s <i>Building Transformer-Based Natural Language Processing Applications</i>.</p>
+  <div class="map">
+    <div><b>Introduction to Transformers</b><span>Attention map and the by-hand calculation: the self-attention matrix, scaled dot-product and softmax.</span></div>
+    <div><b>From Word2Vec to Transformers</b><span>“Same word, different meaning” compares static and contextual embeddings.</span></div>
+    <div><b>Self-supervision, BERT and beyond</b><span>Every model here is BERT-family, pre-trained by masked language modelling, then fine-tuned for NER or classification.</span></div>
+    <div><b>Inference and deployment</b><span>Quantised ONNX models, measured download size, load time and latency, plus the int8 vs fp32 speed test.</span></div>
+  </div>
+</div></section>
+<footer><div class="wrap">Built by Dythan with Transformers.js and ONNX Runtime Web. Models: bert-base-uncased, bert-base-NER (dslim) and DistilBERT SST-2, via Hugging Face. Everything runs on your own device.</div></footer>
+
+<script type="module">
+const LIB = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.5.1';
+const M = {
+  emb:  {id:'Xenova/bert-base-uncased', task:'feature-extraction', name:'BERT-base (uncased)', job:'Contextual embeddings'},
+  ner:  {id:'Xenova/bert-base-NER', task:'token-classification', name:'BERT-base NER', job:'Named entities'},
+  sent: {id:'Xenova/distilbert-base-uncased-finetuned-sst-2-english', task:'text-classification', name:'DistilBERT SST-2', job:'Sentiment'}
+};
+const PRESETS = [
+  ["River bank", "He sat on the bank of the river and watched the boats."],
+  ["Singapore", "Dythan studies AI at Republic Polytechnic in Singapore and trained with NVIDIA."],
+  ["Review", "The battery life is amazing, but the screen scratches far too easily."],
+  ["Pronoun", "The animal didn't cross the street because it was too tired."]
+];
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt = (x, d = 2) => Number(x).toFixed(d);
+const MB = b => (b / 1048576).toFixed(0) + ' MB';
+
+/* ---------- maths shared by the map and the worked example ---------- */
+function softmax(a) { const m = Math.max(...a); const e = a.map(x => Math.exp(x - m)); const s = e.reduce((p, q) => p + q, 0); return e.map(x => x / s); }
+function dot(A, i, B, j, d) { let s = 0; for (let k = 0; k < d; k++) s += A[i * d + k] * B[j * d + k]; return s; }
+function centre(H, n, d) {
+  const mu = new Float64Array(d);
+  for (let i = 0; i < n; i++) for (let k = 0; k < d; k++) mu[k] += H[i * d + k] / n;
+  const X = new Float64Array(n * d);
+  for (let i = 0; i < n; i++) for (let k = 0; k < d; k++) X[i * d + k] = H[i * d + k] - mu[k];
+  return X;
+}
+const TAU = 0.1;
+function unit(X, n, d) { for (let i = 0; i < n; i++) { let s = 0; for (let k = 0; k < d; k++) s += X[i * d + k] ** 2; s = Math.sqrt(s) || 1; for (let k = 0; k < d; k++) X[i * d + k] /= s; } return X; }
+/* scores[i][j] = q_i · k_j / sqrt(d) */
+function scores(Q, K, n, d) { const s = Math.sqrt(d); return Array.from({length: n}, (_, i) => Array.from({length: n}, (_, j) => dot(Q, i, K, j, d) / s)); }
+
+/* ---------- page state ---------- */
+let T = null, P = {}, stats = {}, A = null, sel = 0;
+
+function setStatus(t) { $('status').textContent = t; }
+$('presets').innerHTML = PRESETS.map((p, i) => `<button data-i="${i}">${esc(p[0])}</button>`).join('');
+$('presets').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; $('txt').value = PRESETS[b.dataset.i][1]; run(); });
+
+async function lib() {
+  if (T) return T;
+  setStatus('Loading Transformers.js…');
+  T = await import(LIB);
+  T.env.allowLocalModels = false;
+  T.env.useBrowserCache = typeof caches !== 'undefined';
+  return T;
+}
+
+const files = {};
+function onProgress(key) {
+  return p => {
+    if (p.status === 'progress' && p.total) {
+      files[key + p.file] = {loaded: p.loaded, total: p.total, key};
+      const all = Object.values(files);
+      const L = all.reduce((s, f) => s + f.loaded, 0), Tt = all.reduce((s, f) => s + f.total, 0);
+      $('prog').style.width = (100 * L / Tt).toFixed(1) + '%';
+      setStatus(`Downloading models: ${MB(L)} of ${MB(Tt)} so far`);
+    }
+  };
+}
+const bytesFor = key => Object.values(files).filter(f => f.key === key).reduce((s, f) => s + f.total, 0);
+
+async function load(key, dtype = 'q8') {
+  const k = dtype === 'q8' ? key : key + '_' + dtype;
+  if (P[k]) return P[k];
+  const t = await lib();
+  const t0 = performance.now();
+  P[k] = await t.pipeline(M[key].task, M[key].id, {dtype, progress_callback: onProgress(k)});
+  stats[k] = {name: M[key].name, job: M[key].job, dtype, load: performance.now() - t0, bytes: bytesFor(k), run: null};
+  table();
+  return P[k];
+}
+
+async function timed(k, fn) { const t0 = performance.now(); const r = await fn(); stats[k].run = performance.now() - t0; return r; }
+
+function table() {
+  const rows = Object.values(stats);
+  $('mtab').tBodies[0].innerHTML = rows.map(s => `<tr><td>${esc(s.name)}</td><td>${esc(s.job)}</td><td>${s.dtype === 'q8' ? 'int8 (quantised)' : 'fp32 (full)'}</td><td>${s.bytes ? MB(s.bytes) : 'cached'}</td><td>${fmt(s.load / 1000, 1)} s</td><td>${s.run == null ? '–' : fmt(s.run, 0) + ' ms'}</td></tr>`).join('');
+}
+
+/* ---------- main run ---------- */
+async function run() {
+  const text = $('txt').value.trim();
+  if (!text) return;
+  $('run').disabled = true;
+  try {
+    const [emb, ner, sent] = await Promise.all([load('emb'), load('ner'), load('sent')]);
+    $('prog').style.width = '100%';
+    setStatus('Running the models…');
+    await doAttention(emb, text);
+    await doNER(ner, text);
+    await doSentiment(sent, text);
+    table();
+    setStatus('Done. Models are cached for your next visit.');
+  } catch (err) {
+    console.error(err);
+    setStatus('Something went wrong: ' + err.message + '. Check your connection and try again.');
+  } finally { $('run').disabled = false; }
+}
+$('run').addEventListener('click', run);
+
+/* ---------- attention ---------- */
+const ids = (pipe, text) => Array.from(pipe.tokenizer(text, {truncation: true}).input_ids.data, Number);
+
+async function doAttention(emb, text) {
+  const out = await timed('emb', () => emb(text));
+  const [, n, d] = out.dims;
+  const toks = emb.tokenizer.model.convert_ids_to_tokens(ids(emb, text));
+  const X = unit(centre(out.data, n, d), n, d);
+  A = {toks, S: scores(X, X, n, d).map(r => r.map(v => v * Math.sqrt(d) / TAU)), n};
+  const vis = visible();
+  const whole = vis.filter(i => /^[a-z]/i.test(toks[i]) && !(toks[i + 1] || '').startsWith('##'));
+  sel = vis.find(i => toks[i] === 'bank') ?? vis.find(i => toks[i] === 'it') ??
+    whole.reduce((a, i) => (a == null || toks[i].length > toks[a].length ? i : a), null) ?? vis[0];
+  drawAll();
+}
+
+function visible() {
+  const hideSp = $('hideSpecial').checked;
+  return A.toks.map((t, i) => i).filter(i => !(hideSp && (A.toks[i] === '[CLS]' || A.toks[i] === '[SEP]')));
+}
+/* attention weights for query token i over the visible tokens */
+function weights(i, vis) {
+  const hideSelf = $('hideSelf').checked;
+  const keys = vis.filter(j => !(hideSelf && j === i));
+  const w = softmax(keys.map(j => A.S[i][j]));
+  const m = new Map(keys.map((j, x) => [j, w[x]]));
+  return vis.map(j => m.get(j) ?? 0);
+}
+
+function drawAll() {
+  if (!A) return;
+  const vis = visible();
+  if (!vis.includes(sel)) sel = vis[0];
+  $('chips').innerHTML = vis.map(i => `<button data-i="${i}" aria-pressed="${i === sel}">${esc(A.toks[i])}</button>`).join('');
+  const w = weights(sel, vis);
+  const order = vis.map((j, x) => [j, w[x]]).filter(r => r[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 8);
+  const top = order[0]?.[1] || 1;
+  $('rows').innerHTML = `<p class="small mute">Where <b>${esc(A.toks[sel])}</b> looks most (top ${order.length}):</p>` +
+    order.map(([j, v]) => `<div class="row"><span class="t">${esc(A.toks[j])}</span><span class="b"><i style="width:${(100 * v / top).toFixed(1)}%"></i></span><span class="v">${fmt(v * 100, 1)}%</span></div>`).join('');
+  drawHeat();
+}
+$('chips').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; sel = +b.dataset.i; drawAll(); });
+$('hideSelf').addEventListener('change', drawAll);
+$('hideSpecial').addEventListener('change', drawAll);
+
+const cv = $('heat');
+let cells = null;
+function drawHeat() {
+  if (!A) return;
+  $('heatEmpty').hidden = true; cv.hidden = false;
+  const vis = visible().slice(0, 40), n = vis.length;
+  const W = cv.clientWidth || cv.parentElement.clientWidth - 32;
+  const dpr = window.devicePixelRatio || 1;
+  const ctx = cv.getContext('2d');
+  ctx.font = '13px "Instrument Sans", sans-serif';
+  const lab = Math.min(110, Math.max(...vis.map(i => ctx.measureText(A.toks[i]).width)) + 10);
+  const c = Math.max(6, Math.min(30, (W - lab) / n));
+  const H = lab + c * n + 4;
+  cv.width = W * dpr; cv.height = H * dpr; cv.style.height = H + 'px';
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const cs = getComputedStyle(document.body);
+  const ink = cs.color, acc = getComputedStyle($('run')).backgroundColor || '#ff4a1c';
+  ctx.clearRect(0, 0, W, H);
+  ctx.font = '13px "Instrument Sans", sans-serif'; ctx.fillStyle = ink; ctx.textBaseline = 'middle';
+  const fit = s => { let t = s; while (ctx.measureText(t).width > lab - 8 && t.length > 2) t = t.slice(0, -1); return t === s ? s : t + '…'; };
+  vis.forEach((i, r) => {
+    ctx.globalAlpha = i === sel ? 1 : .75;
+    ctx.textAlign = 'right'; ctx.fillText(fit(A.toks[i]), lab - 6, lab + r * c + c / 2);
+    ctx.save(); ctx.translate(lab + r * c + c / 2, lab - 6); ctx.rotate(-Math.PI / 2); ctx.textAlign = 'left';
+    ctx.fillText(fit(A.toks[i]), 0, 0); ctx.restore();
+  });
+  ctx.globalAlpha = 1;
+  vis.forEach((i, r) => {
+    const w = weights(i, vis), mx = Math.max(...w) || 1;
+    w.forEach((v, k) => {
+      ctx.fillStyle = acc; ctx.globalAlpha = .06 + .94 * (v / mx);
+      if (v === 0) { ctx.globalAlpha = .04; ctx.fillStyle = ink; }
+      ctx.fillRect(lab + k * c + .5, lab + r * c + .5, c - 1, c - 1);
+    });
+  });
+  ctx.globalAlpha = 1;
+  const r = vis.indexOf(sel);
+  if (r >= 0) { ctx.strokeStyle = ink; ctx.lineWidth = 2; ctx.strokeRect(lab, lab + r * c, c * n, c); }
+  cells = {lab, c, vis};
+}
+cv.addEventListener('click', e => {
+  if (!cells) return;
+  const b = cv.getBoundingClientRect(), y = e.clientY - b.top - cells.lab, r = Math.floor(y / cells.c);
+  if (r >= 0 && r < cells.vis.length) { sel = cells.vis[r]; drawAll(); }
+});
+const heatRO = new ResizeObserver(() => drawHeat()); heatRO.observe(cv.parentElement);
+
+/* ---------- worked example ---------- */
+{
+  const tk = ['cat', 'sat', 'mat'], d = 2;
+  const Q = [1.0, 0.5, 0.2, 1.0, 0.9, 0.1], K = [0.8, 0.2, 0.1, 0.9, 1.0, 0.3], V = [1.0, 0.0, 0.0, 1.0, 0.5, 0.5];
+  const raw = Array.from({length: 3}, (_, i) => Array.from({length: 3}, (_, j) => dot(Q, i, K, j, d)));
+  const S = scores(Q, K, 3, d), Wt = S.map(softmax);
+  const O = Wt.map(w => [0, 1].map(k => w.reduce((s, x, j) => s + x * V[j * d + k], 0)));
+  const vec = (X, i) => `[${fmt(X[i * d])}, ${fmt(X[i * d + 1])}]`;
+  const mtx = (rows, cols, M) => `<div class="scroll"><table class="mx"><tr><th></th>${cols.map(c => `<th>${c}</th>`).join('')}</tr>${rows.map((r, i) => `<tr><th>${r}</th>${M[i].map(v => `<td>${fmt(v, 3)}</td>`).join('')}</tr>`).join('')}</table></div>`;
+  const e = S[0].map(x => Math.exp(x)), es = e.reduce((a, b) => a + b, 0);
+  const steps = [
+    ['Vectors', `Each token has a query (what it is looking for), a key (what it offers) and a value (what it passes on).` +
+      `<table class="mx"><tr><th></th><th>Q</th><th>K</th><th>V</th></tr>${tk.map((t, i) => `<tr><th>${t}</th><td>${vec(Q, i)}</td><td>${vec(K, i)}</td><td>${vec(V, i)}</td></tr>`).join('')}</table>`],
+    ['Scores = Q·Kᵀ', `Dot every query with every key. Rows are queries, columns are keys.` + mtx(tk, tk, raw) +
+      `<p class="work">cat·cat = ${fmt(Q[0])}×${fmt(K[0])} + ${fmt(Q[1])}×${fmt(K[1])} = ${fmt(raw[0][0], 3)}</p>`],
+    ['Scale by √d', `Divide by √d = √2 = ${fmt(Math.SQRT2, 3)} so that large vectors don’t push softmax to extremes.` + mtx(tk, tk, S) +
+      `<p class="work">${fmt(raw[0][0], 3)} ÷ ${fmt(Math.SQRT2, 3)} = ${fmt(S[0][0], 3)}</p>`],
+    ['Softmax each row', `Turn each row into weights that are positive and add to 1.` + mtx(tk, tk, Wt) +
+      `<p class="work">Row “cat”: e^${fmt(S[0][0], 3)} = ${fmt(e[0], 3)}, e^${fmt(S[0][1], 3)} = ${fmt(e[1], 3)}, e^${fmt(S[0][2], 3)} = ${fmt(e[2], 3)}. Sum = ${fmt(es, 3)}, so the weights are ${e.map(x => fmt(x / es, 3)).join(', ')}.</p>`],
+    ['Blend the values', `Each output is a weighted average of the value vectors.` + mtx(tk, ['dim 1', 'dim 2'], O) +
+      `<p class="work">cat = ${fmt(Wt[0][0], 3)}×${vec(V, 0)} + ${fmt(Wt[0][1], 3)}×${vec(V, 1)} + ${fmt(Wt[0][2], 3)}×${vec(V, 2)} = [${fmt(O[0][0], 3)}, ${fmt(O[0][1], 3)}]</p>`]
+  ];
+  $('steps').innerHTML = steps.map((s, i) => `<div class="step"><h3><b class="n">${i + 1}</b>${s[0]}</h3>${s[1]}</div>`).join('');
+}
+
+/* ---------- contextual embeddings ---------- */
+async function wordVec(emb, sentence, word) {
+  const out = await emb(sentence);
+  const [, n, d] = out.dims;
+  const toks = emb.tokenizer.model.convert_ids_to_tokens(ids(emb, sentence));
+  const piece = emb.tokenizer.model.convert_ids_to_tokens(ids(emb, word)).filter(t => t !== '[CLS]' && t !== '[SEP]');
+  for (let i = 0; i + piece.length <= n; i++) {
+    if (piece.every((p, k) => toks[i + k] === p)) {
+      const v = new Float64Array(d);
+      for (let k = 0; k < piece.length; k++) for (let j = 0; j < d; j++) v[j] += out.data[(i + k) * d + j] / piece.length;
+      return v;
+    }
+  }
+  throw new Error(`“${word}” was not found in: ${sentence}`);
+}
+const cos = (a, b) => { let s = 0, x = 0, y = 0; for (let i = 0; i < a.length; i++) { s += a[i] * b[i]; x += a[i] ** 2; y += b[i] ** 2; } return s / Math.sqrt(x * y); };
+
+$('ctxRun').addEventListener('click', async () => {
+  const btn = $('ctxRun'); btn.disabled = true;
+  $('sims').innerHTML = '<span class="mute small">Working…</span>';
+  try {
+    const emb = await load('emb');
+    const w = $('cw').value.trim();
+    const [a, b, c] = await Promise.all(['ca', 'cb', 'cc'].map(id => wordVec(emb, $(id).value, w)));
+    const pairs = [['A and B', cos(a, b)], ['B and C', cos(b, c)], ['A and C', cos(a, c)]];
+    $('sims').innerHTML = `<div class="sim"><span>Word2Vec, any pair</span><span class="big">1.00</span></div>` +
+      pairs.map(([l, v]) => `<div><div class="small">${l}</div><div class="sim"><span class="b"><i style="width:${Math.max(0, v * 100).toFixed(1)}%"></i></span><span class="big">${fmt(v)}</span></div></div>`).join('') +
+      `<p class="small mute">In the default sentences, B and C both use the money meaning. If BERT keeps the two meanings apart, that pair scores highest.</p>`;
+    setStatus('Done.');
+  } catch (err) { $('sims').innerHTML = `<span class="small">${esc(err.message)}</span>`; }
+  finally { btn.disabled = false; }
+});
+
+/* ---------- NER ---------- */
+async function doNER(ner, text) {
+  const enc = ner.tokenizer(text, {truncation: true});
+  const out = await timed('ner', () => ner.model(enc));
+  const [, n, L] = out.logits.dims;
+  const toks = ner.tokenizer.model.convert_ids_to_tokens(Array.from(enc.input_ids.data, Number));
+  const lab = ner.model.config.id2label;
+  const words = [];
+  for (let i = 0; i < n; i++) {
+    const t = toks[i];
+    if (t === '[CLS]' || t === '[SEP]') continue;
+    const p = softmax(Array.from(out.logits.data.slice(i * L, (i + 1) * L)));
+    const best = p.indexOf(Math.max(...p));
+    if (t.startsWith('##') && words.length) { words[words.length - 1].w += t.slice(2); continue; }
+    words.push({w: t, tag: lab[best], p: p[best]});
+  }
+  const ents = [];
+  for (const w of words) {
+    if (w.tag === 'O') { ents.push({w: w.w, type: null}); continue; }
+    const [bi, type] = w.tag.split('-');
+    const last = ents[ents.length - 1];
+    if (bi === 'I' && last && last.type === type) { last.words.push(w); last.ps.push(w.p); }
+    else ents.push({type, words: [w], ps: [w.p]});
+  }
+  let cur = 0, html = '';
+  for (const e of ents) {
+    const parts = e.type ? e.words.map(x => x.w) : [e.w];
+    const s = text.indexOf(parts[0], cur);
+    if (s < 0) continue;
+    let end = s + parts[0].length;
+    for (const p of parts.slice(1)) { const k = text.indexOf(p, end); if (k >= 0) end = k + p.length; }
+    html += esc(text.slice(cur, s));
+    const span = esc(text.slice(s, end));
+    html += e.type ? `<mark class="${esc(e.type)}">${span}<small>${esc(e.type)} ${fmt(100 * e.ps.reduce((a, b) => a + b, 0) / e.ps.length, 0)}%</small></mark>` : span;
+    cur = end;
+  }
+  html += esc(text.slice(cur));
+  const found = ents.filter(e => e.type).length;
+  $('ner').innerHTML = html + (found ? '' : '<div class="small mute">No entities found. Try a sentence with names of people, companies or places.</div>');
+}
+
+/* ---------- sentiment ---------- */
+async function doSentiment(sent, text) {
+  const [r] = await timed('sent', () => sent(text));
+  const pos = r.label === 'POSITIVE' ? r.score : 1 - r.score;
+  $('sent').innerHTML = [['Positive', pos], ['Negative', 1 - pos]].map(([l, v]) =>
+    `<div class="row"><span class="t">${l}</span><span class="b"><i style="width:${(100 * v).toFixed(1)}%"></i></span><span class="v">${fmt(v * 100, 1)}%</span></div>`).join('');
+}
+
+/* ---------- speed test ---------- */
+async function bench(pipe, text, runs = 10) {
+  await pipe(text);
+  const t = [];
+  for (let i = 0; i < runs; i++) { const t0 = performance.now(); await pipe(text); t.push(performance.now() - t0); }
+  t.sort((a, b) => a - b);
+  return t[Math.floor(runs / 2)];
+}
+$('bench').addEventListener('click', async () => {
+  const btn = $('bench'); btn.disabled = true;
+  const out = $('benchOut');
+  out.innerHTML = '<span class="mute small">Loading both versions and timing 10 runs each…</span>';
+  try {
+    const text = $('txt').value.trim() || PRESETS[2][1];
+    const q = await load('sent'), f = await load('sent', 'fp32');
+    const tq = await bench(q, text), tf = await bench(f, text);
+    const [rq] = await q(text), [rf] = await f(text);
+    const sq = stats.sent.bytes, sf = stats.sent_fp32.bytes;
+    const mx = Math.max(tq, tf), smx = Math.max(sq, sf) || 1;
+    const row = (l, v, m, txt) => `<div class="row"><span class="t">${l}</span><span class="b"><i style="width:${(100 * v / m).toFixed(1)}%"></i></span><span class="v">${txt}</span></div>`;
+    out.innerHTML = `<h3>Median time per sentence</h3>` + row('int8', tq, mx, fmt(tq, 0) + ' ms') + row('fp32', tf, mx, fmt(tf, 0) + ' ms') +
+      (sq && sf ? `<h3>Download size</h3>` + row('int8', sq, smx, MB(sq)) + row('fp32', sf, smx, MB(sf)) : '') +
+      `<p><span class="big">${fmt(tf / tq, 1)}× faster</span> with int8 on this device. Prediction: int8 says ${esc(rq.label.toLowerCase())} (${fmt(rq.score * 100, 1)}%), fp32 says ${esc(rf.label.toLowerCase())} (${fmt(rf.score * 100, 1)}%).</p>`;
+    table();
+    setStatus('Speed test done.');
+  } catch (err) { out.innerHTML = `<span class="small">${esc(err.message)}</span>`; }
+  finally { btn.disabled = false; }
+});
+</script>
+</body>
+</html>
